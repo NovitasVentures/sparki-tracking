@@ -17,12 +17,11 @@ servo_node:
 
 intent_node:
   ros__parameters:
-    yaw_deadzone: 0.10
+    yaw_deadzone: 0.03
     dwell_ms: 100
     stale_ms: 500
     linear_speed: 0.3
     angular_scale: 1.2
-    center_alpha: 0.02
 
 planner_node:
   ros__parameters:

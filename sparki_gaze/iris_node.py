@@ -10,9 +10,11 @@ from geometry_msgs.msg import Vector3
 from std_msgs.msg import Float32
 from cv_bridge import CvBridge
 
+_NOSE_TIP = 1
+
 _DEFAULT_MODEL = os.path.join(
     os.path.dirname(__file__), '..', '..', '..', '..', 'share',
-    'sparki_gaze', 'models', 'face_detector.tflite'
+    'sparki_gaze', 'models', 'face_landmarker.task'
 )
 
 _IMAGE_QOS = QoSProfile(
@@ -29,12 +31,16 @@ class IrisNode(Node):
 
         model_path = os.path.realpath(self.get_parameter('model_path').value)
 
-        opts = mp.tasks.vision.FaceDetectorOptions(
+        opts = mp.tasks.vision.FaceLandmarkerOptions(
             base_options=mp.tasks.BaseOptions(model_asset_path=model_path),
             running_mode=mp.tasks.vision.RunningMode.IMAGE,
-            min_detection_confidence=0.5,
+            num_faces=1,
+            min_face_detection_confidence=0.5,
+            min_tracking_confidence=0.5,
+            output_face_blendshapes=False,
+            output_facial_transformation_matrixes=False,
         )
-        self._detector = mp.tasks.vision.FaceDetector.create_from_options(opts)
+        self._landmarker = mp.tasks.vision.FaceLandmarker.create_from_options(opts)
 
         self._bridge = CvBridge()
         self._pub_iris = self.create_publisher(Vector3, '/gaze/iris', 10)
@@ -68,36 +74,27 @@ class IrisNode(Node):
             if rgb is None:
                 continue
 
-            h, w = rgb.shape[:2]
             mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-            result = self._detector.detect(mp_img)
+            result = self._landmarker.detect(mp_img)
 
             conf_msg = Float32()
-            if not result.detections:
+            if not result.face_landmarks:
                 conf_msg.data = 0.0
                 self._pub_conf.publish(conf_msg)
                 continue
 
-            # Use the highest-confidence detection
-            det = max(result.detections, key=lambda d: d.categories[0].score)
-            score = det.categories[0].score
-            bb = det.bounding_box
-
-            # Normalize box center to [0,1] in image coordinates
-            cx = (bb.origin_x + bb.width  / 2.0) / w
-            cy = (bb.origin_y + bb.height / 2.0) / h
-
-            conf_msg.data = float(score)
+            nose = result.face_landmarks[0][_NOSE_TIP]
+            conf_msg.data = 1.0
             self._pub_conf.publish(conf_msg)
 
             gaze_msg = Vector3()
-            gaze_msg.x = float(cx)
-            gaze_msg.y = float(cy)
+            gaze_msg.x = float(nose.x)
+            gaze_msg.y = float(nose.y)
             self._pub_iris.publish(gaze_msg)
 
     def destroy_node(self):
         self._frame_event.set()
-        self._detector.close()
+        self._landmarker.close()
         super().destroy_node()
 
 
