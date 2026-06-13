@@ -1,3 +1,4 @@
+import time
 import cv2
 import rclpy
 from rclpy.node import Node
@@ -19,11 +20,16 @@ class CaptureNode(Node):
         self.declare_parameter('full_width', 2560)
         self.declare_parameter('full_height', 1440)
         self.declare_parameter('fps', 30)
+        self.declare_parameter('iris_fps', 8)
 
-        device = self.get_parameter('camera_device').value
-        w = self.get_parameter('full_width').value
-        h = self.get_parameter('full_height').value
-        fps = self.get_parameter('fps').value
+        device   = self.get_parameter('camera_device').value
+        w        = self.get_parameter('full_width').value
+        h        = self.get_parameter('full_height').value
+        fps      = self.get_parameter('fps').value
+        iris_fps = self.get_parameter('iris_fps').value
+
+        self._iris_interval = 1.0 / iris_fps
+        self._last_iris_pub = 0.0
 
         self._bridge = CvBridge()
         self._pub_full    = self.create_publisher(Image, '/camera/full',    _IMAGE_QOS)
@@ -69,13 +75,14 @@ class CaptureNode(Node):
         prev_msg.header.frame_id = 'camera'
         self._pub_preview.publish(prev_msg)
 
-        # Small frame for iris_node — MediaPipe landmarks are normalised so
-        # resolution doesn't affect accuracy, only throughput.
-        iris_small = cv2.resize(frame, (640, 360))
-        iris_msg = self._bridge.cv2_to_imgmsg(iris_small, encoding='bgr8')
-        iris_msg.header.stamp = now
-        iris_msg.header.frame_id = 'camera'
-        self._pub_iris.publish(iris_msg)
+        t = time.monotonic()
+        if t - self._last_iris_pub >= self._iris_interval:
+            self._last_iris_pub = t
+            iris_small = cv2.resize(frame, (640, 360))
+            iris_msg = self._bridge.cv2_to_imgmsg(iris_small, encoding='bgr8')
+            iris_msg.header.stamp = now
+            iris_msg.header.frame_id = 'camera'
+            self._pub_iris.publish(iris_msg)
 
     def destroy_node(self):
         self._cap.release()

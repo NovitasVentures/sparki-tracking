@@ -4,6 +4,7 @@ capture_node:
     full_width: 2560
     full_height: 1440
     fps: 30
+    iris_fps: 8
 
 iris_node:
   ros__parameters: {}

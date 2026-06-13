@@ -13,7 +13,7 @@ setup(
         ('share/' + package_name, ['package.xml']),
         (os.path.join('share', package_name, 'launch'), glob('launch/*.py')),
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml')),
-        (os.path.join('share', package_name, 'models'), glob('models/*.task')),
+        (os.path.join('share', package_name, 'models'), glob('models/*.task') + glob('models/*.tflite')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -29,6 +29,7 @@ setup(
             'intent_node = sparki_gaze.intent_node:main',
             'planner_node = sparki_gaze.planner_node:main',
             'sparki_bridge_node = sparki_gaze.sparki_bridge_node:main',
+            'dashboard_node = sparki_gaze.dashboard_node:main',
         ],
     },
 )
