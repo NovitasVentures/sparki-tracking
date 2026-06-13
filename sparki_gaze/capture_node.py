@@ -1,4 +1,5 @@
 import time
+import threading
 import cv2
 import rclpy
 from rclpy.node import Node
@@ -30,6 +31,7 @@ class CaptureNode(Node):
 
         self._iris_interval = 1.0 / iris_fps
         self._last_iris_pub = 0.0
+        self._running = True
 
         self._bridge = CvBridge()
         self._pub_full    = self.create_publisher(Image, '/camera/full',    _IMAGE_QOS)
@@ -54,37 +56,46 @@ class CaptureNode(Node):
         actual_h, actual_w = frame.shape[:2]
         self.get_logger().info(f'Camera {device} opened at {actual_w}x{actual_h}')
 
-        self._timer = self.create_timer(1.0 / fps, self._capture)
+        # Run capture loop in a background thread so cap.read() blocking never
+        # stalls the ROS executor. The thread publishes directly via thread-safe publishers.
+        self._thread = threading.Thread(target=self._capture_loop, daemon=True)
+        self._thread.start()
 
-    def _capture(self):
-        ok, frame = self._cap.read()
-        if not ok:
-            self.get_logger().warning('Frame read failed')
-            return
+    def _capture_loop(self):
+        while self._running and rclpy.ok():
+            ok, frame = self._cap.read()
+            if not ok:
+                self.get_logger().warning('Frame read failed')
+                continue
 
-        now = self.get_clock().now().to_msg()
+            now = self.get_clock().now().to_msg()
 
-        full_msg = self._bridge.cv2_to_imgmsg(frame, encoding='bgr8')
-        full_msg.header.stamp = now
-        full_msg.header.frame_id = 'camera'
-        self._pub_full.publish(full_msg)
+            # Only publish full/preview when someone is subscribed — encoding
+            # large frames unconditionally would halve the effective capture rate.
+            if self._pub_full.get_subscription_count() > 0:
+                full_msg = self._bridge.cv2_to_imgmsg(frame, encoding='bgr8')
+                full_msg.header.stamp = now
+                full_msg.header.frame_id = 'camera'
+                self._pub_full.publish(full_msg)
 
-        preview = cv2.resize(frame, (1920, 1080))
-        prev_msg = self._bridge.cv2_to_imgmsg(preview, encoding='bgr8')
-        prev_msg.header.stamp = now
-        prev_msg.header.frame_id = 'camera'
-        self._pub_preview.publish(prev_msg)
+            if self._pub_preview.get_subscription_count() > 0:
+                preview = cv2.resize(frame, (1920, 1080))
+                prev_msg = self._bridge.cv2_to_imgmsg(preview, encoding='bgr8')
+                prev_msg.header.stamp = now
+                prev_msg.header.frame_id = 'camera'
+                self._pub_preview.publish(prev_msg)
 
-        t = time.monotonic()
-        if t - self._last_iris_pub >= self._iris_interval:
-            self._last_iris_pub = t
-            iris_small = cv2.resize(frame, (640, 360))
-            iris_msg = self._bridge.cv2_to_imgmsg(iris_small, encoding='bgr8')
-            iris_msg.header.stamp = now
-            iris_msg.header.frame_id = 'camera'
-            self._pub_iris.publish(iris_msg)
+            t = time.monotonic()
+            if t - self._last_iris_pub >= self._iris_interval:
+                self._last_iris_pub = t
+                iris_small = cv2.resize(frame, (640, 360))
+                iris_msg = self._bridge.cv2_to_imgmsg(iris_small, encoding='bgr8')
+                iris_msg.header.stamp = now
+                iris_msg.header.frame_id = 'camera'
+                self._pub_iris.publish(iris_msg)
 
     def destroy_node(self):
+        self._running = False
         self._cap.release()
         super().destroy_node()
 

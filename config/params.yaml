@@ -1,8 +1,8 @@
 capture_node:
   ros__parameters:
     camera_device: /dev/video0
-    full_width: 2560
-    full_height: 1440
+    full_width: 1280
+    full_height: 720
     fps: 30
     iris_fps: 8
 
