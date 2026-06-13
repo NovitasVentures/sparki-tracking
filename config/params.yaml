@@ -1,0 +1,21 @@
+capture_node:
+  ros__parameters:
+    camera_device: /dev/video0
+    full_width: 2560
+    full_height: 1440
+    fps: 30
+
+iris_node:
+  ros__parameters:
+    min_confidence: 0.6
+
+servo_node:
+  ros__parameters:
+    center_deadband: 0.1
+    max_angle: 90
+    max_slew_rate: 90.0
+
+sparki_bridge_node:
+  ros__parameters:
+    port: /dev/ttyUSB0
+    baud: 115200
