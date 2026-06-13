@@ -1,5 +1,6 @@
 import serial
 import threading
+import time
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist
@@ -12,71 +13,72 @@ class SparkiBridgeNode(Node):
         super().__init__('sparki_bridge_node')
         self.declare_parameter('port', '/dev/ttyACM0')
         self.declare_parameter('baud', 115200)
+        self.declare_parameter('reconnect_interval', 3.0)
 
-        self._port_name = self.get_parameter('port').value
-        self._baud = self.get_parameter('baud').value
-        self._serial = None
-        self._lock = threading.Lock()
+        self._port_name         = self.get_parameter('port').value
+        self._baud              = self.get_parameter('baud').value
+        self._reconnect_interval = self.get_parameter('reconnect_interval').value
+        self._serial            = None
+        self._lock              = threading.Lock()
 
         self._pub_us = self.create_publisher(Range, '/sparki/ultrasonic', 1)
-        self.create_subscription(Int16,  '/sparki/head_cmd', self._on_head_cmd, 1)
-        self.create_subscription(Twist,  '/cmd_vel',         self._on_cmd_vel,  1)
+        self.create_subscription(Int16, '/sparki/head_cmd', self._on_head_cmd, 1)
+        self.create_subscription(Twist, '/cmd_vel',         self._on_cmd_vel,  1)
 
         self._connect()
 
-        # Sensor uplink reader runs in background thread
         self._reader_thread = threading.Thread(target=self._read_loop, daemon=True)
         self._reader_thread.start()
 
     def _connect(self):
         try:
-            self._serial = serial.Serial(self._port_name, self._baud, timeout=1.0)
+            s = serial.Serial(self._port_name, self._baud, timeout=1.0)
+            with self._lock:
+                self._serial = s
             self.get_logger().info(f'Connected to Sparki on {self._port_name}')
         except serial.SerialException as e:
-            self.get_logger().warning(f'Serial connect failed ({e}); running without hardware')
-            self._serial = None
+            with self._lock:
+                self._serial = None
+            self.get_logger().warning(f'Serial connect failed ({e}); will retry every {self._reconnect_interval:.0f}s')
 
     def _send(self, cmd: str):
         with self._lock:
-            if self._serial is None or not self._serial.is_open:
-                return
-            try:
-                self._serial.write((cmd + '\n').encode())
-            except serial.SerialException as e:
-                self.get_logger().warning(f'Serial write error: {e}; reconnecting')
+            ser = self._serial
+        if ser is None or not ser.is_open:
+            return
+        try:
+            ser.write((cmd + '\n').encode())
+        except serial.SerialException as e:
+            self.get_logger().warning(f'Serial write error: {e}')
+            with self._lock:
                 self._serial = None
-                self._connect()
 
     def _on_head_cmd(self, msg):
         angle = max(-90, min(90, int(msg.data)))
         self._send(f'H{angle}')
 
     def _on_cmd_vel(self, msg):
-        # Convert Twist to differential motor speeds [-100, 100].
-        # linear.x in [-1, 1] m/s maps to base speed;
-        # angular.z in [-1, 1] rad/s adds differential.
         linear  = max(-1.0, min(1.0, msg.linear.x))
         angular = max(-1.0, min(1.0, msg.angular.z))
-
-        # Scale to [-100, 100] with angular mixing
-        # angular.z positive = turn left → left wheel slower, right faster
-        left  = int((linear - angular) * 100)
-        right = int((linear + angular) * 100)
-        left  = max(-100, min(100, left))
-        right = max(-100, min(100, right))
-
+        left  = max(-100, min(100, int((linear - angular) * 100)))
+        right = max(-100, min(100, int((linear + angular) * 100)))
         self._send(f'M{left},{right}')
 
     def _read_loop(self):
         while rclpy.ok():
             with self._lock:
                 ser = self._serial
+
             if ser is None or not ser.is_open:
-                import time; time.sleep(1.0)
+                time.sleep(self._reconnect_interval)
+                self._connect()
                 continue
+
             try:
                 raw = ser.readline().decode('ascii', errors='ignore').strip()
             except serial.SerialException:
+                with self._lock:
+                    self._serial = None
                 continue
 
             if raw.startswith('US'):
@@ -86,7 +88,7 @@ class SparkiBridgeNode(Node):
                     msg.header.stamp = self.get_clock().now().to_msg()
                     msg.header.frame_id = 'sparki'
                     msg.radiation_type = Range.ULTRASOUND
-                    msg.field_of_view = 0.26   # ~15 degrees
+                    msg.field_of_view = 0.26
                     msg.min_range = 0.02
                     msg.max_range = 3.0
                     msg.range = cm / 100.0
@@ -95,8 +97,9 @@ class SparkiBridgeNode(Node):
                     pass
 
     def destroy_node(self):
-        if self._serial and self._serial.is_open:
-            self._serial.close()
+        with self._lock:
+            if self._serial and self._serial.is_open:
+                self._serial.close()
         super().destroy_node()
 
 
