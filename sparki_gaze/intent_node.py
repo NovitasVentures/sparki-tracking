@@ -1,7 +1,6 @@
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Vector3, Twist
-from std_msgs.msg import Float32
 
 
 class IntentNode(Node):
@@ -10,72 +9,76 @@ class IntentNode(Node):
 
     Iris x drives turning: look left = turn left, look right = turn right.
     A dwell gate requires the gaze to hold outside the deadzone for
-    dwell_ms before committing any motion, preventing twitchy commands.
-    Confidence below min_confidence suppresses all output.
+    dwell_ms before committing a turn. Within the deadzone, drives straight.
+
+    If no iris message arrives within stale_ms, stops (face lost).
+    iris_node already suppresses low-confidence detections upstream,
+    so no separate confidence gate is needed here.
     """
 
     def __init__(self):
         super().__init__('intent_node')
-        self.declare_parameter('yaw_deadzone', 0.12)   # iris offset from 0.5
-        self.declare_parameter('dwell_ms', 300)
-        self.declare_parameter('min_confidence', 0.5)
-        self.declare_parameter('linear_speed', 0.3)    # m/s nominal
-        self.declare_parameter('angular_scale', 1.2)   # rad/s per unit offset
+        self.declare_parameter('yaw_deadzone',  0.12)
+        self.declare_parameter('dwell_ms',      300)
+        self.declare_parameter('stale_ms',      500)
+        self.declare_parameter('linear_speed',  0.3)
+        self.declare_parameter('angular_scale', 1.2)
 
         self._yaw_dz    = self.get_parameter('yaw_deadzone').value
         self._dwell_ms  = self.get_parameter('dwell_ms').value
-        self._min_conf  = self.get_parameter('min_confidence').value
+        self._stale_ms  = self.get_parameter('stale_ms').value
         self._lin_speed = self.get_parameter('linear_speed').value
         self._ang_scale = self.get_parameter('angular_scale').value
 
-        self._confidence   = 0.0
-        self._dwell_start  = None   # clock time when current intent began
+        self._dwell_start    = None
         self._current_offset = 0.0
+        self._last_iris_time = None
 
         self._pub = self.create_publisher(Twist, '/intent/drive', 1)
-        self.create_subscription(Vector3, '/gaze/iris',       self._on_iris, 1)
-        self.create_subscription(Float32, '/gaze/confidence', self._on_conf, 1)
+        self.create_subscription(Vector3, '/gaze/iris', self._on_iris, 1)
 
-    def _on_conf(self, msg):
-        self._confidence = msg.data
+        rate = 1000.0 / self._stale_ms
+        self.create_timer(1.0 / rate, self._check_stale)
+
+    def _check_stale(self):
+        if self._last_iris_time is None:
+            self._pub.publish(Twist())
+            return
+        elapsed = (self.get_clock().now() - self._last_iris_time).nanoseconds * 1e-6
+        if elapsed > self._stale_ms:
+            self._dwell_start = None
+            self._pub.publish(Twist())
 
     def _on_iris(self, msg):
-        if self._confidence < self._min_conf:
-            self._dwell_start = None
-            self._publish_stop()
-            return
-
-        offset = msg.x - 0.5   # [-0.5, 0.5], positive = gaze right
+        self._last_iris_time = self.get_clock().now()
+        offset = msg.x - 0.5   # positive = gaze right
 
         if abs(offset) < self._yaw_dz:
-            # Inside deadzone — go straight, no dwell needed
             self._dwell_start = None
             self._publish_forward()
             return
 
         now = self.get_clock().now()
 
-        # New direction or first sample outside deadzone
+        # Reset dwell if direction flipped
         if self._dwell_start is None or (
             (offset > 0) != (self._current_offset > 0)
         ):
             self._dwell_start    = now
             self._current_offset = offset
-            self._publish_stop()
+            self._publish_forward()
             return
 
         self._current_offset = offset
-
         elapsed_ms = (now - self._dwell_start).nanoseconds * 1e-6
         if elapsed_ms < self._dwell_ms:
-            self._publish_stop()
+            self._publish_forward()
             return
 
-        # Dwell satisfied — commit turn
-        # Scale offset [dz, 0.5] → [0, 1] then apply angular_scale
+        # Dwell satisfied — mix in angular
         sign   = 1.0 if offset > 0 else -1.0
         scaled = (abs(offset) - self._yaw_dz) / (0.5 - self._yaw_dz)
-        # Positive iris offset = gaze right = robot turns left (ROS convention)
+        # Gaze right → angular.z negative (turn right, ROS convention)
         angular_z = -sign * scaled * self._ang_scale
 
         twist = Twist()
@@ -87,9 +90,6 @@ class IntentNode(Node):
         twist = Twist()
         twist.linear.x = self._lin_speed
         self._pub.publish(twist)
-
-    def _publish_stop(self):
-        self._pub.publish(Twist())
 
 
 def main(args=None):

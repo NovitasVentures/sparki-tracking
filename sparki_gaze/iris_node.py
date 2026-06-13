@@ -3,27 +3,32 @@ import cv2
 import mediapipe as mp
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from sensor_msgs.msg import Image
 from geometry_msgs.msg import Vector3
 from std_msgs.msg import Float32
 from cv_bridge import CvBridge
 
-# Right iris center landmark index in the 478-landmark FaceLandmarker set
-_RIGHT_IRIS_CENTER = 473
+# Nose tip — always visible, unaffected by glasses, tracks head turn well
+_NOSE_TIP = 1
 
 _DEFAULT_MODEL = os.path.join(
     os.path.dirname(__file__), '..', '..', '..', '..', 'share',
     'sparki_gaze', 'models', 'face_landmarker.task'
 )
 
+_IMAGE_QOS = QoSProfile(
+    reliability=ReliabilityPolicy.BEST_EFFORT,
+    history=HistoryPolicy.KEEP_LAST,
+    depth=1,
+)
+
 
 class IrisNode(Node):
     def __init__(self):
         super().__init__('iris_node')
-        self.declare_parameter('min_confidence', 0.6)
         self.declare_parameter('model_path', _DEFAULT_MODEL)
 
-        self._min_conf = self.get_parameter('min_confidence').value
         model_path = os.path.realpath(
             self.get_parameter('model_path').value
         )
@@ -40,9 +45,9 @@ class IrisNode(Node):
         self._landmarker = mp.tasks.vision.FaceLandmarker.create_from_options(opts)
 
         self._bridge = CvBridge()
-        self._pub_iris = self.create_publisher(Vector3, '/gaze/iris', 1)
-        self._pub_conf = self.create_publisher(Float32, '/gaze/confidence', 1)
-        self.create_subscription(Image, '/camera/full', self._on_frame, 1)
+        self._pub_iris = self.create_publisher(Vector3, '/gaze/iris', 10)
+        self._pub_conf = self.create_publisher(Float32, '/gaze/confidence', 10)
+        self.create_subscription(Image, '/camera/iris', self._on_frame, _IMAGE_QOS)
 
     def _on_frame(self, msg):
         frame = self._bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
@@ -56,22 +61,16 @@ class IrisNode(Node):
             self._pub_conf.publish(conf_msg)
             return
 
-        landmarks = result.face_landmarks[0]
-        iris = landmarks[_RIGHT_IRIS_CENTER]
+        nose = result.face_landmarks[0][_NOSE_TIP]
 
-        presence = getattr(iris, 'presence', None)
-        confidence = float(presence) if presence is not None else 1.0
-        conf_msg.data = confidence
+        conf_msg.data = 1.0
         self._pub_conf.publish(conf_msg)
 
-        if confidence < self._min_conf:
-            return
-
-        iris_msg = Vector3()
-        iris_msg.x = float(iris.x)  # normalized [0, 1]
-        iris_msg.y = float(iris.y)
-        iris_msg.z = 0.0
-        self._pub_iris.publish(iris_msg)
+        gaze_msg = Vector3()
+        gaze_msg.x = float(nose.x)  # normalized [0, 1], 0.5 = center
+        gaze_msg.y = float(nose.y)
+        gaze_msg.z = 0.0
+        self._pub_iris.publish(gaze_msg)
 
     def destroy_node(self):
         self._landmarker.close()

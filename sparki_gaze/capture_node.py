@@ -1,8 +1,15 @@
 import cv2
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
+
+_IMAGE_QOS = QoSProfile(
+    reliability=ReliabilityPolicy.BEST_EFFORT,
+    history=HistoryPolicy.KEEP_LAST,
+    depth=1,
+)
 
 
 class CaptureNode(Node):
@@ -19,8 +26,9 @@ class CaptureNode(Node):
         fps = self.get_parameter('fps').value
 
         self._bridge = CvBridge()
-        self._pub_full = self.create_publisher(Image, '/camera/full', 1)
-        self._pub_preview = self.create_publisher(Image, '/camera/preview', 1)
+        self._pub_full    = self.create_publisher(Image, '/camera/full',    _IMAGE_QOS)
+        self._pub_preview = self.create_publisher(Image, '/camera/preview', _IMAGE_QOS)
+        self._pub_iris    = self.create_publisher(Image, '/camera/iris',    _IMAGE_QOS)
 
         self._cap = cv2.VideoCapture(device, cv2.CAP_V4L2)
         # MJPG must be set before resolution — only MJPG supports 2K on this camera
@@ -60,6 +68,14 @@ class CaptureNode(Node):
         prev_msg.header.stamp = now
         prev_msg.header.frame_id = 'camera'
         self._pub_preview.publish(prev_msg)
+
+        # Small frame for iris_node — MediaPipe landmarks are normalised so
+        # resolution doesn't affect accuracy, only throughput.
+        iris_small = cv2.resize(frame, (640, 360))
+        iris_msg = self._bridge.cv2_to_imgmsg(iris_small, encoding='bgr8')
+        iris_msg.header.stamp = now
+        iris_msg.header.frame_id = 'camera'
+        self._pub_iris.publish(iris_msg)
 
     def destroy_node(self):
         self._cap.release()

@@ -6,8 +6,7 @@ capture_node:
     fps: 30
 
 iris_node:
-  ros__parameters:
-    min_confidence: 0.6
+  ros__parameters: {}
 
 servo_node:
   ros__parameters:
@@ -19,13 +18,14 @@ intent_node:
   ros__parameters:
     yaw_deadzone: 0.12
     dwell_ms: 300
+    stale_ms: 2000
     min_confidence: 0.5
     linear_speed: 0.3
     angular_scale: 1.2
 
 planner_node:
   ros__parameters:
-    obstacle_cm: 15.0
+    obstacle_cm: 12.0
     backup_speed: -0.2
     cmd_vel_rate: 10.0
 
