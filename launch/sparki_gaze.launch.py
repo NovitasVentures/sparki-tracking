@@ -33,6 +33,18 @@ def generate_launch_description():
         ),
         Node(
             package='sparki_gaze',
+            executable='intent_node',
+            name='intent_node',
+            parameters=[LaunchConfiguration('params_file')],
+        ),
+        Node(
+            package='sparki_gaze',
+            executable='planner_node',
+            name='planner_node',
+            parameters=[LaunchConfiguration('params_file')],
+        ),
+        Node(
+            package='sparki_gaze',
             executable='sparki_bridge_node',
             name='sparki_bridge_node',
             parameters=[LaunchConfiguration('params_file')],

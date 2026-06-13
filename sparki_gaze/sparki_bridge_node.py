@@ -1,16 +1,16 @@
 import serial
-import serial.tools.list_ports
 import threading
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Int16, Float32
+from geometry_msgs.msg import Twist
+from std_msgs.msg import Int16
 from sensor_msgs.msg import Range
 
 
 class SparkiBridgeNode(Node):
     def __init__(self):
         super().__init__('sparki_bridge_node')
-        self.declare_parameter('port', '/dev/ttyUSB0')
+        self.declare_parameter('port', '/dev/ttyACM0')
         self.declare_parameter('baud', 115200)
 
         self._port_name = self.get_parameter('port').value
@@ -19,7 +19,8 @@ class SparkiBridgeNode(Node):
         self._lock = threading.Lock()
 
         self._pub_us = self.create_publisher(Range, '/sparki/ultrasonic', 1)
-        self.create_subscription(Int16, '/sparki/head_cmd', self._on_head_cmd, 1)
+        self.create_subscription(Int16,  '/sparki/head_cmd', self._on_head_cmd, 1)
+        self.create_subscription(Twist,  '/cmd_vel',         self._on_cmd_vel,  1)
 
         self._connect()
 
@@ -49,6 +50,22 @@ class SparkiBridgeNode(Node):
     def _on_head_cmd(self, msg):
         angle = max(-90, min(90, int(msg.data)))
         self._send(f'H{angle}')
+
+    def _on_cmd_vel(self, msg):
+        # Convert Twist to differential motor speeds [-100, 100].
+        # linear.x in [-1, 1] m/s maps to base speed;
+        # angular.z in [-1, 1] rad/s adds differential.
+        linear  = max(-1.0, min(1.0, msg.linear.x))
+        angular = max(-1.0, min(1.0, msg.angular.z))
+
+        # Scale to [-100, 100] with angular mixing
+        # angular.z positive = turn left → left wheel slower, right faster
+        left  = int((linear - angular) * 100)
+        right = int((linear + angular) * 100)
+        left  = max(-100, min(100, left))
+        right = max(-100, min(100, right))
+
+        self._send(f'M{left},{right}')
 
     def _read_loop(self):
         while rclpy.ok():

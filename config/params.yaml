@@ -15,6 +15,20 @@ servo_node:
     max_angle: 90
     max_slew_rate: 90.0
 
+intent_node:
+  ros__parameters:
+    yaw_deadzone: 0.12
+    dwell_ms: 300
+    min_confidence: 0.5
+    linear_speed: 0.3
+    angular_scale: 1.2
+
+planner_node:
+  ros__parameters:
+    obstacle_cm: 15.0
+    backup_speed: -0.2
+    cmd_vel_rate: 10.0
+
 sparki_bridge_node:
   ros__parameters:
     port: /dev/ttyACM0

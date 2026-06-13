@@ -26,6 +26,8 @@ setup(
             'capture_node = sparki_gaze.capture_node:main',
             'iris_node = sparki_gaze.iris_node:main',
             'servo_node = sparki_gaze.servo_node:main',
+            'intent_node = sparki_gaze.intent_node:main',
+            'planner_node = sparki_gaze.planner_node:main',
             'sparki_bridge_node = sparki_gaze.sparki_bridge_node:main',
         ],
     },
